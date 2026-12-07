@@ -3,10 +3,10 @@
 (function () {
   "use strict";
   var CFG = window.STB_CONFIG || {};
-  var S = { code: null, role: null, persons: {}, order: [], notes: [], kids: {}, placed: {}, view: "tree" };
+  var S = { code: null, role: null, persons: {}, order: [], notes: [], photos: [], portraits: {}, kids: {}, placed: {}, view: "tree" };
   var SVGNS = "http://www.w3.org/2000/svg";
   var CERT = { b: "an Urkunde oder Kirchenbuch gelesen", i: "nur aus Index oder Datenbank", f: "Angabe aus der Familie", v: "Anschluss an die Familie vermutet" };
-  var ERR = { code: "Der Code stimmt nicht.", eingabe: "Bitte Name und Text ausfüllen (höchstens 4000 Zeichen).", person: "Diese Person gibt es nicht mehr.", zuviele: "Im Moment gehen zu viele Einträge ein. Bitte später noch einmal versuchen.", netz: "Keine Verbindung zur Datenbank. Bitte später noch einmal versuchen." };
+  var ERR = { code: "Der Code stimmt nicht.", eingabe: "Bitte Name und Text ausfüllen (höchstens 4000 Zeichen).", person: "Diese Person gibt es nicht mehr.", zuviele: "Im Moment gehen zu viele Einträge ein. Bitte später noch einmal versuchen.", bild: "Das Bild konnte nicht gelesen werden. Bitte ein Foto als JPG oder PNG wählen.", voll: "Der Speicher für Fotos ist voll. Bitte bei Frank melden.", netz: "Keine Verbindung zur Datenbank. Bitte später noch einmal versuchen." };
 
   function $(id) { return document.getElementById(id); }
   function el(tag, attrs, kids) {
@@ -72,9 +72,61 @@
         .sort(function (a, b) { return (year(S.persons[a].born) || year(S.persons[a].bapt) || 9999) - (year(S.persons[b].born) || year(S.persons[b].bapt) || 9999); });
     }
     S.notes = data.notes || [];
+    S.photos = Array.isArray(data.photos) ? data.photos : [];
+    S.portraits = {};
+    var po = data.portraits || {};
+    Object.keys(po).forEach(function (k) { if (S.persons[k] && b64ok(po[k])) S.portraits[k] = po[k]; });
   }
   function spouses(p) { return (p.spouses || []).filter(function (s) { return S.persons[s.id]; }); }
   function notesFor(id) { return S.notes.filter(function (n) { return n.person_id === id; }); }
+  function photosFor(id) { return S.photos.filter(function (n) { return n.person_id === id; }); }
+  function countText(id) {
+    var nn = notesFor(id).length, pn = photosFor(id).length, a = [];
+    if (pn) a.push(pn + (pn === 1 ? " Foto" : " Fotos"));
+    if (nn) a.push(nn + (nn === 1 ? " Notiz" : " Notizen"));
+    return a.join(" · ");
+  }
+
+  // ---------- Bilder ----------
+  // Bilddaten kommen als Base64 aus der Datenbank. Es wird nur dieses Zeichenmuster angenommen
+  // und immer als JPEG-Bild eingesetzt, nie als HTML.
+  function b64ok(s) { return typeof s === "string" && s.length > 100 && /^[A-Za-z0-9+\/]+={0,2}$/.test(s); }
+  function jpg(s) { return "data:image/jpeg;base64," + s; }
+  function decodeImage(file) {
+    if (window.createImageBitmap) {
+      return window.createImageBitmap(file, { imageOrientation: "from-image" }).catch(function () { return window.createImageBitmap(file); });
+    }
+    return new Promise(function (res, rej) {
+      var fr = new FileReader();
+      fr.onerror = rej;
+      fr.onload = function () { var im = new Image(); im.onload = function () { res(im); }; im.onerror = rej; im.src = fr.result; };
+      fr.readAsDataURL(file);
+    });
+  }
+  function shrink(img, sx, sy, sw, sh, w, h, q) {
+    var c = document.createElement("canvas"); c.width = w; c.height = h;
+    var g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+    g.imageSmoothingQuality = "high"; g.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+    return c.toDataURL("image/jpeg", q).split(",")[1] || "";
+  }
+  // Verkleinert das Foto im Browser (größte Seite höchstens 1600 Punkte) und macht ein quadratisches
+  // Vorschaubild. Durch das Neuzeichnen fallen Aufnahmeort und Gerätedaten aus der Datei heraus.
+  function prepareImage(file) {
+    if (!file || !/^image\//.test(file.type || "") || file.size > 40e6) return Promise.reject(new Error("bild"));
+    return decodeImage(file).then(function (img) {
+      var W = img.width, H = img.height; if (!W || !H) throw new Error("bild");
+      var max = 1600, q = 0.82, data = "", tries = 0;
+      do {
+        var k = Math.min(1, max / Math.max(W, H));
+        data = shrink(img, 0, 0, W, H, Math.max(1, Math.round(W * k)), Math.max(1, Math.round(H * k)), q);
+        if (q > 0.6) q -= 0.1; else { max = Math.round(max * 0.8); q = 0.8; }
+      } while (data.length > 760000 && ++tries < 12);
+      var side = Math.min(W, H), thumb = shrink(img, (W - side) / 2, Math.max(0, (H - side) * 0.3), side, side, 160, 160, 0.72);
+      if (img.close) img.close();
+      if (!b64ok(data) || !b64ok(thumb) || data.length > 760000) throw new Error("bild");
+      return { data: data, thumb: thumb };
+    });
+  }
 
   // ---------- Baum berechnen ----------
   var CW = 178, CH = 58, GX = 14, GY = 50, UNIT = CW + GX, ROW = CH + GY;
@@ -159,11 +211,12 @@
 
   // ---------- Baum zeichnen, Zoom ----------
   var T = { x: 0, y: 0, k: 1 }, BB = null;
-  function wrap(name) {
-    if (name.length <= 24) return [name];
-    var cut = name.lastIndexOf(" ", 24); if (cut < 8) cut = 24;
+  function wrap(name, max) {
+    max = max || 24;
+    if (name.length <= max) return [name];
+    var cut = name.lastIndexOf(" ", max); if (cut < 6) cut = max;
     var rest = name.slice(cut).trim();
-    return [name.slice(0, cut), rest.length > 25 ? rest.slice(0, 24) + "…" : rest];
+    return [name.slice(0, cut), rest.length > max + 1 ? rest.slice(0, max) + "…" : rest];
   }
   function drawTree() {
     var L = layout(), gl = $("links"), gc = $("cards");
@@ -174,11 +227,13 @@
       var p = S.persons[n.id], g = sv("g", { class: "card " + (p.cert || "b") + " " + n.cls, transform: "translate(" + n.x + "," + n.y + ")", tabindex: "0", role: "button", "data-id": n.id });
       g.setAttribute("aria-label", p.name + (span(p) ? ", " + span(p) : ""));
       g.appendChild(sv("rect", { width: CW, height: CH, rx: 6 }));
-      var lines = wrap(p.name), y = lines.length > 1 ? 18 : 24;
-      lines.forEach(function (t) { var tx = sv("text", { x: 10, y: y }); tx.textContent = t; g.appendChild(tx); y += 15; });
-      var sub = sv("text", { x: 10, y: CH - 9, class: "sub" }); sub.textContent = span(p); g.appendChild(sub);
-      var nn = notesFor(n.id).length;
-      if (nn) { var b = sv("text", { x: CW - 10, y: CH - 9, class: "nn", "text-anchor": "end" }); b.textContent = nn + (nn === 1 ? " Notiz" : " Notizen"); g.appendChild(b); }
+      var pic = S.portraits[n.id], tx0 = pic ? 60 : 10;
+      if (pic) g.appendChild(sv("image", { x: 6, y: 6, width: 46, height: 46, preserveAspectRatio: "xMidYMid slice", href: jpg(pic) }));
+      var lines = wrap(p.name, pic ? 16 : 24), y = lines.length > 1 ? 18 : 24;
+      lines.forEach(function (t) { var tx = sv("text", { x: tx0, y: y }); tx.textContent = t; g.appendChild(tx); y += 15; });
+      var sub = sv("text", { x: tx0, y: CH - 9, class: "sub" }); sub.textContent = span(p); g.appendChild(sub);
+      var ct = pic ? "" : countText(n.id);
+      if (ct) { var b = sv("text", { x: CW - 10, y: CH - 9, class: "nn", "text-anchor": "end" }); b.textContent = ct; g.appendChild(b); }
       gc.appendChild(g);
       minX = Math.min(minX, n.x); minY = Math.min(minY, n.y); maxX = Math.max(maxX, n.x + CW); maxY = Math.max(maxY, n.y + CH);
     });
@@ -293,6 +348,9 @@
       body.appendChild(el("ul", { class: "sources" }, p.sources.map(function (s) { return el("li", { text: s }); })));
     }
 
+    body.appendChild(el("h3", { text: "Fotos" }));
+    body.appendChild(photoSection(id));
+
     body.appendChild(el("h3", { text: "Notizen und Anekdoten" }));
     var ns = notesFor(id), ul = el("ul", { class: "notes" }, ns.map(function (n) { return noteItem(n); }));
     body.appendChild(ns.length ? ul : el("p", { class: "muted", text: "Noch keine Notiz. Schreib die erste." }));
@@ -320,6 +378,55 @@
     var d = $("dlg"); if (!d.open) d.showModal(); d.scrollTop = 0;
   }
 
+  // ---------- Fotos im Personenfenster ----------
+  function photoSection(id) {
+    var box = el("div"), big = el("div", { class: "bigphoto", hidden: "" }), grid = el("ul", { class: "photos" }), info = el("p", { class: "muted" });
+    function show(ph) {
+      clear(big); big.hidden = false; big.appendChild(el("p", { class: "muted", text: "Lade Foto …" }));
+      rpc("stb_get_photo", { p_code: S.code, p_id: ph.id }).then(function (r) {
+        clear(big);
+        if (!r.ok || !b64ok(r.data)) { big.appendChild(el("p", { class: "msg", text: "Das Foto konnte nicht geladen werden." })); return; }
+        big.appendChild(el("img", { src: jpg(r.data), alt: ph.caption || "Foto" }));
+        if (ph.caption) big.appendChild(el("p", { class: "cap", text: ph.caption }));
+        big.appendChild(el("div", { class: "meta" }, [el("span", { class: "muted", text: "von " + ph.author + ", " + fmtDate(ph.created_at) }),
+          el("button", { type: "button", class: "quiet", text: "Schließen", on: { click: function () { big.hidden = true; clear(big); } } })]));
+        big.scrollIntoView({ block: "nearest" });
+      });
+    }
+    if (photosFor(id).length) {
+      info.textContent = "Lade Fotos …";
+      rpc("stb_get_photos", { p_code: S.code, p_person: id }).then(function (r) {
+        var list = r.ok && Array.isArray(r.photos) ? r.photos.filter(function (ph) { return b64ok(ph.thumb); }) : [];
+        info.textContent = list.length ? "Zum Vergrößern auf ein Bild klicken." : "Die Fotos konnten nicht geladen werden.";
+        list.forEach(function (ph) {
+          grid.appendChild(el("li", null, [el("button", { type: "button", "aria-label": "Foto vergrößern" + (ph.caption ? ": " + ph.caption : ""), on: { click: function () { show(ph); } } },
+            [el("img", { src: jpg(ph.thumb), alt: ph.caption || "Foto", width: "110", height: "110" })]), el("small", { text: ph.caption || "" })]));
+        });
+      });
+    } else info.textContent = "Noch kein Foto. Hast du eines? Dann lade es hier hoch.";
+    box.appendChild(info); box.appendChild(grid); box.appendChild(big);
+
+    var m = el("p", { class: "msg", role: "status" }), fA = authorField("fAuthor"), fC = el("input", { id: "fCap", maxlength: "300" });
+    var fF = el("input", { id: "fFile", type: "file", accept: "image/*", required: "" });
+    box.appendChild(el("details", { class: "form" }, [el("summary", { text: "Foto hinzufügen" }),
+      el("form", { on: { submit: function (e) {
+        e.preventDefault(); var btn = e.target.querySelector("button"); btn.disabled = true;
+        m.className = "msg ok"; m.textContent = "Das Foto wird verkleinert und hochgeladen …";
+        safeSet(window.localStorage, "stb_name", fA.value.trim());
+        prepareImage(fF.files && fF.files[0]).then(function (im) {
+          return rpc("stb_add_photo", { p_code: S.code, p_person: id, p_author: fA.value, p_caption: fC.value, p_data: im.data, p_thumb: im.thumb });
+        }, function () { return { ok: false, error: "bild" }; }).then(function (r) {
+          btn.disabled = false;
+          if (!r.ok) { msg(m, r); return; }
+          refresh().then(function () { openPerson(id); });
+        });
+      } } }, [el("p", { class: "muted", text: "Das Foto ist sofort für alle in der Familie sichtbar. Bitte nur Bilder hochladen, die du zeigen darfst, und bei lebenden Personen vorher fragen. Das Bild wird vor dem Hochladen automatisch verkleinert." }),
+        el("label", { for: "fFile", text: "Foto auswählen" }), fF,
+        el("label", { for: "fCap", text: "Wer oder was ist zu sehen? Wann ungefähr?" }), fC,
+        el("label", { for: "fAuthor", text: "Dein Name" }), fA, el("button", { type: "submit", text: "Foto hochladen" }), m])]));
+    return box;
+  }
+
   // ---------- Liste, Neues ----------
   function drawList(q) {
     q = (q || "").toLowerCase().trim();
@@ -327,15 +434,23 @@
     S.order.forEach(function (id) {
       var p = S.persons[id], hay = (p.name + " " + (p.alias || "") + " " + (p.occ || "")).toLowerCase();
       if (q && hay.indexOf(q) < 0) return; n++;
-      var nn = notesFor(id).length, sub = [span(p), p.occ, nn ? nn + (nn === 1 ? " Notiz" : " Notizen") : ""].filter(Boolean).join(" · ");
+      var sub = [span(p), p.occ, countText(id)].filter(Boolean).join(" · ");
       ul.appendChild(el("li", null, [el("button", { type: "button", class: "plink " + (p.cert || "b"), on: { click: function () { openPerson(id); } } }, [p.name, el("small", { text: sub })])]));
     });
     $("listCount").textContent = q ? n + " Treffer für „" + q + "“" : S.order.length + " Personen";
   }
   function drawNews() {
     var ul = $("news"); clear(ul);
-    if (!S.notes.length) ul.appendChild(el("li", { class: "muted", text: "Noch keine Notizen. Klick im Baum auf eine Person und schreib die erste." }));
-    S.notes.slice(0, 60).forEach(function (n) { ul.appendChild(noteItem(n, true)); });
+    var items = S.notes.map(function (n) { return { t: n.created_at, n: n }; }).concat(S.photos.map(function (f) { return { t: f.created_at, f: f }; }));
+    items.sort(function (a, b) { return a.t < b.t ? 1 : (a.t > b.t ? -1 : 0); });
+    if (!items.length) ul.appendChild(el("li", { class: "muted", text: "Noch keine Notizen oder Fotos. Klick im Baum auf eine Person und mach den Anfang." }));
+    items.slice(0, 80).forEach(function (it) {
+      if (it.n) { ul.appendChild(noteItem(it.n, true)); return; }
+      var f = it.f, who = S.persons[f.person_id];
+      ul.appendChild(el("li", null, [el("div", { class: "meta" }, [el("strong", { text: f.author }), el("span", { text: fmtDate(f.created_at) }),
+        who ? el("button", { type: "button", class: "quiet", text: "zu " + who.name, on: { click: function () { openPerson(f.person_id); } } }) : null]),
+        el("p", { class: "body", text: "Neues Foto" + (f.caption ? ": " + f.caption : "") })]));
+    });
   }
   function setView(v) {
     S.view = v;
@@ -381,7 +496,23 @@
           el("div", { class: "acts" }, [el("button", { type: "button", class: "quiet", text: n.hidden ? "Wieder zeigen" : "Ausblenden", on: { click: function () { rpc("stb_admin_hide_note", { p_code: S.code, p_id: n.id, p_hidden: !n.hidden }).then(function () { return refresh(); }).then(drawAdmin); } } })])]);
       })));
 
+      root.appendChild(el("h2", { text: "Fotos" }));
+      var fl = Array.isArray(r.photos) ? r.photos : [];
+      root.appendChild(el("p", { class: "muted", text: fl.length + " von höchstens 300 Fotos, " + (Math.round((r.photo_bytes || 0) / 1e5) / 10).toLocaleString("de-DE") + " von 100 MB belegt." }));
+      root.appendChild(el("ul", { class: "notes adminphotos" }, fl.map(function (f) {
+        function act(a) { return function () { rpc("stb_admin_photo", { p_code: S.code, p_id: f.id, p_action: a }).then(function () { return refresh(); }).then(drawAdmin); }; }
+        return el("li", null, [b64ok(f.thumb) ? el("img", { src: jpg(f.thumb), alt: "", width: "70", height: "70" }) : null,
+          el("div", null, [el("div", { class: "meta" }, [el("strong", { text: f.author }), el("span", { text: fmtDate(f.created_at) }), el("span", { text: "zu: " + (S.persons[f.person_id] ? S.persons[f.person_id].name : f.person_id) }),
+            f.is_portrait ? el("span", { class: "pill", text: "Bild im Baum" }) : null, f.hidden ? el("span", { class: "pill", text: "ausgeblendet" }) : null]),
+            el("p", { class: "body", text: f.caption || "(ohne Beschreibung)" }),
+            el("div", { class: "acts" }, [
+              f.is_portrait ? null : el("button", { type: "button", class: "quiet", text: "Als Bild im Baum", on: { click: act("portrait") } }),
+              el("button", { type: "button", class: "quiet", text: f.hidden ? "Wieder zeigen" : "Ausblenden", on: { click: act(f.hidden ? "show" : "hide") } }),
+              el("button", { type: "button", class: "quiet", text: "Löschen", on: { click: function () { if (window.confirm("Dieses Foto endgültig löschen? Das lässt sich nicht rückgängig machen.")) act("delete")(); } } })])])]);
+      })));
+
       root.appendChild(el("h2", { text: "Sicherung und Zugangscodes" }));
+      root.appendChild(el("p", { class: "muted", text: "Die Sicherung enthält Personen, Notizen und Vorschläge. Fotos sind nicht enthalten; bitte hebt die Originale selbst auf." }));
       root.appendChild(el("button", { type: "button", text: "Sicherung herunterladen (JSON)", on: { click: function () {
         var data = JSON.stringify({ stand: new Date().toISOString(), persons: S.order.map(function (i) { return S.persons[i]; }), notes: r.notes, suggestions: r.suggestions }, null, 1);
         var a = el("a", { href: URL.createObjectURL(new Blob([data], { type: "application/json" })), download: "stammbaum-sicherung-" + new Date().toISOString().slice(0, 10) + ".json" });

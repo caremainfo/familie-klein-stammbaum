@@ -38,3 +38,7 @@ Interaktiver Stammbaum als statische Webseite für GitHub Pages. Die Seite selbs
 
 - Regelmäßig in der Verwaltung eine Sicherung herunterladen und privat ablegen.
 - Den Familien-Code ändern, wenn er außerhalb der Familie bekannt geworden sein könnte.
+
+## Fotos
+
+Für die Foto-Funktion wird nach `db/schema.sql` einmalig `db/fotos.sql` im SQL Editor ausgeführt. Fotos werden im Browser verkleinert (JPEG, größte Seite 1600 Punkte), liegen in der Datenbank und sind nur mit dem Familien-Code abrufbar. Grenzen: 300 Fotos, 100 MB, 30 Fotos pro Stunde.

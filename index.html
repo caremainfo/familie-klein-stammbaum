@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://tuobbaodbqpulztitscg.supabase.co; base-uri 'none'; form-action 'none'">
+<title>Stammbaum Familie Klein</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<main id="login" class="login">
+  <form id="loginForm" class="loginbox" autocomplete="off">
+    <p class="kicker">UNSERE WURZELN</p>
+    <h1>Stammbaum der Familie Klein</h1>
+    <p class="lead">Diese Seite ist nur für die Familie. Bitte gib den Familien-Code ein.</p>
+    <label for="code">Familien-Code</label>
+    <input id="code" type="password" required minlength="10" maxlength="100" autocomplete="off" spellcheck="false">
+    <label class="check"><input id="remember" type="checkbox"> Auf diesem Gerät merken</label>
+    <button type="submit">Öffnen</button>
+    <p id="loginMsg" class="msg" role="alert"></p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header class="bar">
+    <div class="brand"><span class="kicker">UNSERE WURZELN</span><strong>Familie Klein</strong></div>
+    <nav class="tabs" aria-label="Ansicht">
+      <button type="button" data-view="tree" class="on">Baum</button>
+      <button type="button" data-view="list">Personen</button>
+      <button type="button" data-view="news">Neues</button>
+      <button type="button" data-view="help">Mitmachen</button>
+      <button type="button" data-view="admin" id="adminTab" hidden>Verwaltung</button>
+    </nav>
+    <input id="search" type="search" placeholder="Person suchen …" aria-label="Person suchen">
+    <button type="button" id="logout" class="quiet">Abmelden</button>
+  </header>
+
+  <section id="view-tree" class="view">
+    <div class="treetools">
+      <button type="button" id="zoomIn" aria-label="Vergrößern">+</button>
+      <button type="button" id="zoomOut" aria-label="Verkleinern">−</button>
+      <button type="button" id="zoomHome">Gründer</button>
+      <button type="button" id="zoomAll">Alles</button>
+    </div>
+    <ul class="legend" aria-label="Legende">
+      <li><i class="dot b"></i>an Urkunde oder Kirchenbuch gelesen</li>
+      <li><i class="dot i"></i>nur Index oder Datenbank</li>
+      <li><i class="dot f"></i>Angabe aus der Familie</li>
+      <li><i class="dot v"></i>Anschluss vermutet</li>
+    </ul>
+    <div id="stage" class="stage"><svg id="svg" role="img" aria-label="Stammbaum"><g id="vp"><g id="links"></g><g id="cards"></g></g></svg></div>
+    <p class="hint">Ziehen zum Verschieben, Mausrad oder zwei Finger zum Zoomen. Ein Klick auf eine Person öffnet die Details.</p>
+  </section>
+
+  <section id="view-list" class="view" hidden>
+    <p id="listCount" class="muted"></p>
+    <ul id="list" class="plist"></ul>
+  </section>
+
+  <section id="view-news" class="view" hidden>
+    <h2>Neue Notizen und Anekdoten</h2>
+    <ul id="news" class="notes"></ul>
+  </section>
+
+  <section id="view-help" class="view prose" hidden>
+    <h2>So wächst der Stammbaum</h2>
+    <p>Jede Person im Baum und in der Liste lässt sich anklicken. Im Fenster stehen die Lebensdaten, die Familie, die Quellen und alle Notizen.</p>
+    <p><strong>Notizen und Anekdoten</strong> kannst du bei jeder Person selbst schreiben: eine Erinnerung, eine Geschichte, ein Hinweis, wo ein Foto oder ein Dokument liegt. Sie erscheinen sofort für alle.</p>
+    <p><strong>Korrekturen an Daten</strong> (Geburt, Heirat, Eltern, eine fehlende Person) schickst du über „Korrektur vorschlagen“. Sie werden geprüft und dann in den Baum übernommen. Schreib bitte dazu, woher du es weißt: aus einer Urkunde, einem Stammbuch, einem Totenzettel oder aus der Erinnerung.</p>
+    <p>Die Farbe am Rand eines Kästchens zeigt, wie sicher eine Angabe ist. Gold heißt: an der Urkunde gelesen. Rot gestrichelt heißt: nur vermutet.</p>
+    <p>Bitte gib den Familien-Code nur innerhalb der Familie weiter.</p>
+    <form id="generalForm" class="form">
+      <h3>Allgemeiner Hinweis oder neue Person</h3>
+      <label for="gAuthor">Dein Name</label><input id="gAuthor" maxlength="60" required>
+      <label for="gBody">Dein Hinweis</label><textarea id="gBody" rows="5" maxlength="4000" required></textarea>
+      <button type="submit">Absenden</button><p class="msg" id="gMsg" role="status"></p>
+    </form>
+  </section>
+
+  <section id="view-admin" class="view" hidden></section>
+</div>
+
+<dialog id="dlg" aria-labelledby="dlgName">
+  <button type="button" id="dlgClose" class="close" aria-label="Schließen">×</button>
+  <div id="dlgBody"></div>
+</dialog>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
